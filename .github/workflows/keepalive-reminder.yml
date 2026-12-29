@@ -1,0 +1,59 @@
+# GitHub turns off scheduled workflows in a public repo after 60 days without
+# activity. This opens an issue, which GitHub emails to the owner, before that
+# happens, and closes it after the next commit.
+name: Keepalive reminder
+on:
+  schedule:
+    - cron: '43 9 * * 1' # Mondays
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Remind when the last commit is at least this many days old
+        default: '40'
+
+permissions: {}
+
+concurrency:
+  group: keepalive-reminder
+
+jobs:
+  remind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DAYS: ${{ inputs.days || '40' }}
+    steps:
+      - run: |
+          last=$(gh api "repos/$GH_REPO/commits?per_page=1" --jq '.[0].commit.committer.date')
+          age=$(( ($(date +%s) - $(date -d "$last" +%s)) / 86400 ))
+          # Only this workflow's own issues: anyone can open one in a public repo
+          issue=$(gh issue list --author app/github-actions --state open --json number --jq '.[0].number // empty')
+          echo "Last commit: $age days ago. Open reminder: ${issue:-none}."
+
+          if [ "$age" -lt "$DAYS" ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --comment "There is a new commit, so the schedule is safe for now."
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "@$GITHUB_REPOSITORY_OWNER still waiting: the last commit is now $age days old. The weekly builds stop at 60."
+          else
+            gh issue create --title "Weekly builds are about to stop: push a commit" \
+              --assignee "$GITHUB_REPOSITORY_OWNER" --body-file - <<EOF
+          @$GITHUB_REPOSITORY_OWNER the last commit is $age days old. GitHub turns off scheduled builds at 60 days without activity.
+
+          Merge an open Dependabot pull request if there is one, or push an empty commit from a clone:
+
+          \`\`\`bash
+          git pull && git commit --allow-empty -m "Keep the weekly builds running" && git push
+          \`\`\`
+
+          This issue closes itself after that.
+          EOF
+          fi
