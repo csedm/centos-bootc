@@ -9,6 +9,8 @@ The stock [CentOS Stream bootc images](https://quay.io/repository/centos-bootc/c
 
 `latest` is the newest build. Each build also has a date tag such as `20270102`. Only the 3 newest builds of each release are kept.
 
+A build is only published after it boots in a VM without any failed service.
+
 Move a host to it, then reboot:
 
 ```bash
